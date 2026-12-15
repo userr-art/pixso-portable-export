@@ -1,0 +1,1293 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root { --accent:#199AF0; --accent-hover:#36A7F2; --text:#13181B; --secondary:#485056; --surface:#fff; --background:#F2F5F8; --fill:#ADB9C238; --outline:#D5DFE6; --error:#C81020; --success:#108E26; }
+* { box-sizing:border-box; }
+html,body { margin:0; height:100%; overflow:hidden; font:13px/1.5 "SB Sans Text",-apple-system,"Segoe UI",Arial,sans-serif; color:var(--text); background:var(--surface); }
+body { display:flex; flex-direction:column; padding:24px; gap:18px; }
+p { margin:0; }
+.description { color:var(--secondary); }
+.card { background:var(--background); padding:16px; border-radius:12px; }
+.card p + p { margin-top:6px; }
+.filename { display:flex; flex-direction:column; gap:6px; }
+label { font-size:12px; color:var(--secondary); }
+input { width:100%; height:40px; padding:0 12px; border:0; border-radius:10px; background:var(--fill); font:inherit; color:var(--text); }
+input:focus { outline:none; box-shadow:0 0 0 2px var(--accent); }
+.status { font-weight:600; overflow-wrap:anywhere; }
+.status.error { color:var(--error); }
+.status.success { color:var(--success); }
+.actions { display:flex; gap:8px; flex-wrap:wrap; }
+button,a.button { height:40px; border:0; border-radius:10px; padding:0 16px; display:inline-flex; align-items:center; justify-content:center; font:inherit; font-weight:600; cursor:pointer; text-decoration:none; }
+.primary { background:var(--accent); color:#fff; }
+.primary:hover { background:var(--accent-hover); }
+.secondary { background:var(--fill); color:var(--text); }
+button:disabled { opacity:.4; cursor:default; }
+.hidden { display:none !important; }
+.details { flex:1; min-height:0; display:flex; flex-direction:column; }
+#logToggle { align-self:flex-start; height:32px; padding:0; background:none; color:var(--secondary); font-size:12px; }
+#log { margin:6px 0 0; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; font:11px/1.6 "SFMono-Regular",Consolas,monospace; color:var(--secondary); }
+#log::-webkit-scrollbar { width:6px; }
+#log::-webkit-scrollbar-thumb { background:#ADB9C2; border-radius:4px; }
+</style>
+</head>
+<body>
+<p class="description">Экспорт всего документа с изображениями внутри файла .pix</p>
+<div class="card">
+  <p id="status" class="status" role="status" aria-live="polite">Подключение к Pixso…</p>
+  <p id="summary" class="description">Проверяется доступ к документу</p>
+</div>
+<div class="filename"><label for="filename">Имя файла</label><input id="filename" value="Макет.pix" autocomplete="off" spellcheck="false"></div>
+<div class="actions">
+  <button id="export" class="primary" disabled>Экспортировать .pix</button>
+  <button id="cancel" class="secondary hidden">Остановить</button>
+  <a id="download" class="button primary hidden">Скачать .pix</a>
+</div>
+<div class="details">
+  <button id="logToggle" aria-expanded="false">Показать журнал</button>
+  <pre id="log" class="hidden"></pre>
+</div>
+<script>
+/* Vendored fzstd · src/index.ts · Git blob 742c8ac48bcafeeb00e1ada51baf3bf06f217832
+MIT License
+
+Copyright (c) 2020 Arjun Barrett
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+*/
+var fzstd = (function () {
+var exports = {};
+"use strict";
+// Some numerical data is initialized as -1 even when it doesn't need initialization to help the JIT infer types
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.Decompress = exports.ZstdErrorCode = void 0;
+exports.decompress = decompress;
+// aliases for shorter compressed code (most minifers don't do this)
+const ab = ArrayBuffer, u8 = Uint8Array, u16 = Uint16Array, i16 = Int16Array, u32 = Uint32Array, i32 = Int32Array;
+const slc = (v, s, e) => {
+    if (u8.prototype.slice)
+        return u8.prototype.slice.call(v, s, e);
+    if (s == null || s < 0)
+        s = 0;
+    if (e == null || e > v.length)
+        e = v.length;
+    const n = new u8(e - s);
+    n.set(v.subarray(s, e));
+    return n;
+};
+const fill = (v, n, s, e) => {
+    if (u8.prototype.fill)
+        return u8.prototype.fill.call(v, n, s, e);
+    if (s == null || s < 0)
+        s = 0;
+    if (e == null || e > v.length)
+        e = v.length;
+    for (; s < e; ++s)
+        v[s] = n;
+    return v;
+};
+const cpw = (v, t, s, e) => {
+    if (u8.prototype.copyWithin)
+        return u8.prototype.copyWithin.call(v, t, s, e);
+    if (s == null || s < 0)
+        s = 0;
+    if (e == null || e > v.length)
+        e = v.length;
+    while (s < e) {
+        v[t++] = v[s++];
+    }
+};
+/**
+ * Codes for errors generated within this library
+ */
+exports.ZstdErrorCode = {
+    InvalidData: 0,
+    WindowSizeTooLarge: 1,
+    InvalidBlockType: 2,
+    FSEAccuracyTooHigh: 3,
+    DistanceTooFarBack: 4,
+    UnexpectedEOF: 5
+};
+// error codes
+const ec = [
+    'invalid zstd data',
+    'window size too large (>2046MB)',
+    'invalid block type',
+    'FSE accuracy too high',
+    'match distance too far back',
+    'unexpected EOF'
+];
+const err = (ind, msg, nt) => {
+    const e = new Error(msg || ec[ind]);
+    e.code = ind;
+    if (Error.captureStackTrace)
+        Error.captureStackTrace(e, err);
+    if (!nt)
+        throw e;
+    return e;
+};
+const rb = (d, b, n) => {
+    let i = 0, o = 0;
+    for (; i < n; ++i)
+        o |= d[b++] << (i << 3);
+    return o;
+};
+const b4 = (d, b) => (d[b] | (d[b + 1] << 8) | (d[b + 2] << 16) | (d[b + 3] << 24)) >>> 0;
+// read Zstandard frame header
+const rzfh = (dat, w) => {
+    const n3 = dat[0] | (dat[1] << 8) | (dat[2] << 16);
+    if (n3 == 0x2FB528 && dat[3] == 253) {
+        // Zstandard
+        const flg = dat[4];
+        //    single segment       checksum             dict flag     frame content flag
+        const ss = (flg >> 5) & 1, cc = (flg >> 2) & 1, df = flg & 3, fcf = flg >> 6;
+        if (flg & 8)
+            err(0);
+        // byte
+        let bt = 6 - ss;
+        // dict bytes
+        const db = df == 3 ? 4 : df;
+        // dictionary id
+        const di = rb(dat, bt, db);
+        bt += db;
+        // frame size bytes
+        const fsb = fcf ? (1 << fcf) : ss;
+        // frame source size
+        const fss = rb(dat, bt, fsb) + ((fcf == 1) && 256);
+        // window size
+        let ws = fss;
+        if (!ss) {
+            // window descriptor
+            const wb = 1 << (10 + (dat[5] >> 3));
+            ws = wb + (wb >> 3) * (dat[5] & 7);
+        }
+        if (ws > 2145386496)
+            err(1);
+        const buf = new u8((w == 1 ? (fss || ws) : w ? 0 : ws) + 12);
+        buf[0] = 1, buf[4] = 4, buf[8] = 8;
+        return {
+            b: bt + fsb,
+            y: 0,
+            l: 0,
+            d: di,
+            w: (w && w != 1) ? w : buf.subarray(12),
+            e: ws,
+            o: new i32(buf.buffer, 0, 3),
+            u: fss,
+            c: cc,
+            m: Math.min(131072, ws)
+        };
+    }
+    else if (((n3 >> 4) | (dat[3] << 20)) == 0x184D2A5) {
+        // skippable
+        return b4(dat, 4) + 8;
+    }
+    err(0);
+};
+// most significant bit for nonzero
+const msb = (val) => {
+    let bits = 0;
+    for (; (1 << bits) <= val; ++bits)
+        ;
+    return bits - 1;
+};
+// read finite state entropy
+const rfse = (dat, bt, mal) => {
+    // table pos
+    let tpos = (bt << 3) + 4;
+    // accuracy log
+    const al = (dat[bt] & 15) + 5;
+    if (al > mal)
+        err(3);
+    // size
+    const sz = 1 << al;
+    // probabilities symbols  repeat   index   high threshold
+    let probs = sz, sym = -1, re = -1, i = -1, ht = sz;
+    // optimization: single allocation is much faster
+    const buf = new ab(512 + (sz << 2));
+    const freq = new i16(buf, 0, 256);
+    // same view as freq
+    const dstate = new u16(buf, 0, 256);
+    const nstate = new u16(buf, 512, sz);
+    const bb1 = 512 + (sz << 1);
+    const syms = new u8(buf, bb1, sz);
+    const nbits = new u8(buf, bb1 + sz);
+    while (sym < 255 && probs > 0) {
+        const bits = msb(probs + 1);
+        const cbt = tpos >> 3;
+        // mask
+        const msk = (1 << (bits + 1)) - 1;
+        let val = ((dat[cbt] | (dat[cbt + 1] << 8) | (dat[cbt + 2] << 16)) >> (tpos & 7)) & msk;
+        // mask (1 fewer bit)
+        const msk1fb = (1 << bits) - 1;
+        // max small value
+        const msv = msk - probs - 1;
+        // small value
+        const sval = val & msk1fb;
+        if (sval < msv)
+            tpos += bits, val = sval;
+        else {
+            tpos += bits + 1;
+            if (val > msk1fb)
+                val -= msv;
+        }
+        freq[++sym] = --val;
+        if (val == -1) {
+            probs += val;
+            syms[--ht] = sym;
+        }
+        else
+            probs -= val;
+        if (!val) {
+            do {
+                // repeat byte
+                const rbt = tpos >> 3;
+                re = ((dat[rbt] | (dat[rbt + 1] << 8)) >> (tpos & 7)) & 3;
+                tpos += 2;
+                sym += re;
+            } while (re == 3);
+        }
+    }
+    if (sym > 255 || probs)
+        err(0);
+    let sympos = 0;
+    // sym step (coprime with sz - formula from zstd source)
+    const sstep = (sz >> 1) + (sz >> 3) + 3;
+    // sym mask
+    const smask = sz - 1;
+    for (let s = 0; s <= sym; ++s) {
+        const sf = freq[s];
+        if (sf < 1) {
+            dstate[s] = -sf;
+            continue;
+        }
+        // This is split into two loops in zstd to avoid branching, but as JS is higher-level that is unnecessary
+        for (i = 0; i < sf; ++i) {
+            syms[sympos] = s;
+            do {
+                sympos = (sympos + sstep) & smask;
+            } while (sympos >= ht);
+        }
+    }
+    // After spreading symbols, should be zero again
+    if (sympos)
+        err(0);
+    for (i = 0; i < sz; ++i) {
+        // next state
+        const ns = dstate[syms[i]]++;
+        // num bits
+        const nb = nbits[i] = al - msb(ns);
+        nstate[i] = (ns << nb) - sz;
+    }
+    return [(tpos + 7) >> 3, {
+            b: al,
+            s: syms,
+            n: nbits,
+            t: nstate
+        }];
+};
+// read huffman
+const rhu = (dat, bt) => {
+    //  index  weight count
+    let i = 0, wc = -1;
+    //    buffer             header byte
+    const buf = new u8(292), hb = dat[bt];
+    // huffman weights
+    const hw = buf.subarray(0, 256);
+    // rank count
+    const rc = buf.subarray(256, 268);
+    // rank index
+    const ri = new u16(buf.buffer, 268);
+    // NOTE: at this point bt is 1 less than expected
+    if (hb < 128) {
+        // end byte, fse decode table
+        const [ebt, fdt] = rfse(dat, bt + 1, 6);
+        bt += hb;
+        const epos = ebt << 3;
+        // last byte
+        const lb = dat[bt];
+        if (!lb)
+            err(0);
+        //  state1   state2   state1 bits   state2 bits
+        let st1 = 0, st2 = 0, btr1 = fdt.b, btr2 = btr1;
+        // fse pos
+        // pre-increment to account for original deficit of 1
+        let fpos = (++bt << 3) - 8 + msb(lb);
+        for (;;) {
+            fpos -= btr1;
+            if (fpos < epos)
+                break;
+            let cbt = fpos >> 3;
+            st1 += ((dat[cbt] | (dat[cbt + 1] << 8)) >> (fpos & 7)) & ((1 << btr1) - 1);
+            hw[++wc] = fdt.s[st1];
+            fpos -= btr2;
+            if (fpos < epos)
+                break;
+            cbt = fpos >> 3;
+            st2 += ((dat[cbt] | (dat[cbt + 1] << 8)) >> (fpos & 7)) & ((1 << btr2) - 1);
+            hw[++wc] = fdt.s[st2];
+            btr1 = fdt.n[st1];
+            st1 = fdt.t[st1];
+            btr2 = fdt.n[st2];
+            st2 = fdt.t[st2];
+        }
+        if (++wc > 255)
+            err(0);
+    }
+    else {
+        wc = hb - 127;
+        for (; i < wc; i += 2) {
+            const byte = dat[++bt];
+            hw[i] = byte >> 4;
+            hw[i + 1] = byte & 15;
+        }
+        ++bt;
+    }
+    // weight exponential sum
+    let wes = 0;
+    for (i = 0; i < wc; ++i) {
+        const wt = hw[i];
+        // bits must be at most 11, same as weight
+        if (wt > 11)
+            err(0);
+        wes += wt && (1 << (wt - 1));
+    }
+    // max bits
+    const mb = msb(wes) + 1;
+    // table size
+    const ts = 1 << mb;
+    // remaining sum
+    const rem = ts - wes;
+    // must be power of 2
+    if (rem & (rem - 1))
+        err(0);
+    hw[wc++] = msb(rem) + 1;
+    for (i = 0; i < wc; ++i) {
+        const wt = hw[i];
+        ++rc[hw[i] = wt && (mb + 1 - wt)];
+    }
+    // huf buf
+    const hbuf = new u8(ts << 1);
+    //    symbols                      num bits
+    const syms = hbuf.subarray(0, ts), nb = hbuf.subarray(ts);
+    ri[mb] = 0;
+    for (i = mb; i > 0; --i) {
+        const pv = ri[i];
+        fill(nb, i, pv, ri[i - 1] = pv + rc[i] * (1 << (mb - i)));
+    }
+    if (ri[0] != ts)
+        err(0);
+    for (i = 0; i < wc; ++i) {
+        const bits = hw[i];
+        if (bits) {
+            const code = ri[bits];
+            fill(syms, i, code, ri[bits] = code + (1 << (mb - bits)));
+        }
+    }
+    return [bt, {
+            n: nb,
+            b: mb,
+            s: syms
+        }];
+};
+// Tables generated using this:
+// https://gist.github.com/101arrowz/a979452d4355992cbf8f257cbffc9edd
+// default literal length table
+const dllt = /*#__PURE__*/ rfse(/*#__PURE__*/ new u8([
+    81, 16, 99, 140, 49, 198, 24, 99, 12, 33, 196, 24, 99, 102, 102, 134, 70, 146, 4
+]), 0, 6)[1];
+// default match length table
+const dmlt = /*#__PURE__*/ rfse(/*#__PURE__*/ new u8([
+    33, 20, 196, 24, 99, 140, 33, 132, 16, 66, 8, 33, 132, 16, 66, 8, 33, 68, 68, 68, 68, 68, 68, 68, 68, 36, 9
+]), 0, 6)[1];
+// default offset code table
+const doct = /*#__PURE__ */ rfse(/*#__PURE__*/ new u8([
+    32, 132, 16, 66, 102, 70, 68, 68, 68, 68, 36, 73, 2
+]), 0, 5)[1];
+// bits to baseline
+const b2bl = (b, s) => {
+    const len = b.length, bl = new i32(len);
+    for (let i = 0; i < len; ++i) {
+        bl[i] = s;
+        s += 1 << b[i];
+    }
+    return bl;
+};
+// literal length bits
+const llb = /*#__PURE__ */ new u8(( /*#__PURE__ */new i32([
+    0, 0, 0, 0, 16843009, 50528770, 134678020, 202050057, 269422093
+])).buffer, 0, 36);
+// literal length baseline
+const llbl = /*#__PURE__ */ b2bl(llb, 0);
+// match length bits
+const mlb = /*#__PURE__ */ new u8(( /*#__PURE__ */new i32([
+    0, 0, 0, 0, 0, 0, 0, 0, 16843009, 50528770, 117769220, 185207048, 252579084, 16
+])).buffer, 0, 53);
+// match length baseline
+const mlbl = /*#__PURE__ */ b2bl(mlb, 3);
+// decode huffman stream
+const dhu = (dat, out, hu) => {
+    const len = dat.length, ss = out.length, lb = dat[len - 1], msk = (1 << hu.b) - 1, eb = -hu.b;
+    if (!lb)
+        err(0);
+    let st = 0, btr = hu.b, pos = (len << 3) - 8 + msb(lb) - btr, i = -1;
+    for (; pos > eb && i < ss;) {
+        const cbt = pos >> 3;
+        const val = (dat[cbt] | (dat[cbt + 1] << 8) | (dat[cbt + 2] << 16)) >> (pos & 7);
+        st = ((st << btr) | val) & msk;
+        out[++i] = hu.s[st];
+        pos -= (btr = hu.n[st]);
+    }
+    if (pos != eb || i + 1 != ss)
+        err(0);
+};
+// decode huffman stream 4x
+// TODO: use workers to parallelize
+const dhu4 = (dat, out, hu) => {
+    let bt = 6;
+    const ss = out.length, sz1 = (ss + 3) >> 2, sz2 = sz1 << 1, sz3 = sz1 + sz2;
+    dhu(dat.subarray(bt, bt += dat[0] | (dat[1] << 8)), out.subarray(0, sz1), hu);
+    dhu(dat.subarray(bt, bt += dat[2] | (dat[3] << 8)), out.subarray(sz1, sz2), hu);
+    dhu(dat.subarray(bt, bt += dat[4] | (dat[5] << 8)), out.subarray(sz2, sz3), hu);
+    dhu(dat.subarray(bt), out.subarray(sz3), hu);
+};
+// read Zstandard block
+const rzb = (dat, st, out) => {
+    let bt = st.b;
+    //    byte 0        block type
+    const b0 = dat[bt], btype = (b0 >> 1) & 3;
+    st.l = b0 & 1;
+    const sz = (b0 >> 3) | (dat[bt + 1] << 5) | (dat[bt + 2] << 13);
+    // end byte for block
+    const ebt = (bt += 3) + sz;
+    if (btype == 1) {
+        if (bt >= dat.length)
+            return;
+        st.b = bt + 1;
+        if (out) {
+            fill(out, dat[bt], st.y, st.y += sz);
+            return out;
+        }
+        return fill(new u8(sz), dat[bt]);
+    }
+    if (ebt > dat.length)
+        return;
+    if (btype == 0) {
+        st.b = ebt;
+        if (out) {
+            out.set(dat.subarray(bt, ebt), st.y);
+            st.y += sz;
+            return out;
+        }
+        return slc(dat, bt, ebt);
+    }
+    if (btype == 2) {
+        //    byte 3        lit btype     size format
+        const b3 = dat[bt], lbt = b3 & 3, sf = (b3 >> 2) & 3;
+        // lit src size  lit cmp sz 4 streams
+        let lss = b3 >> 4, lcs = 0, s4 = 0;
+        if (lbt < 2) {
+            if (sf & 1)
+                lss |= (dat[++bt] << 4) | ((sf & 2) && (dat[++bt] << 12));
+            else
+                lss = b3 >> 3;
+        }
+        else {
+            s4 = sf;
+            if (sf < 2)
+                lss |= ((dat[++bt] & 63) << 4), lcs = (dat[bt] >> 6) | (dat[++bt] << 2);
+            else if (sf == 2)
+                lss |= (dat[++bt] << 4) | ((dat[++bt] & 3) << 12), lcs = (dat[bt] >> 2) | (dat[++bt] << 6);
+            else
+                lss |= (dat[++bt] << 4) | ((dat[++bt] & 63) << 12), lcs = (dat[bt] >> 6) | (dat[++bt] << 2) | (dat[++bt] << 10);
+        }
+        ++bt;
+        // add literals to end - can never overlap with backreferences because unused literals always appended
+        let buf = out ? out.subarray(st.y, st.y + st.m) : new u8(st.m);
+        // starting point for literals
+        let spl = buf.length - lss;
+        if (lbt == 0)
+            buf.set(dat.subarray(bt, bt += lss), spl);
+        else if (lbt == 1)
+            fill(buf, dat[bt++], spl);
+        else {
+            // huffman table
+            let hu = st.h;
+            if (lbt == 2) {
+                const hud = rhu(dat, bt);
+                // subtract description length
+                lcs += bt - (bt = hud[0]);
+                st.h = hu = hud[1];
+            }
+            else if (!hu)
+                err(0);
+            (s4 ? dhu4 : dhu)(dat.subarray(bt, bt += lcs), buf.subarray(spl), hu);
+        }
+        // num sequences
+        let ns = dat[bt++];
+        if (ns) {
+            if (ns == 255)
+                ns = (dat[bt++] | (dat[bt++] << 8)) + 0x7F00;
+            else if (ns > 127)
+                ns = ((ns - 128) << 8) | dat[bt++];
+            // symbol compression modes
+            const scm = dat[bt++];
+            if (scm & 3)
+                err(0);
+            const dts = [dmlt, doct, dllt];
+            for (let i = 2; i > -1; --i) {
+                const md = (scm >> ((i << 1) + 2)) & 3;
+                if (md == 1) {
+                    // rle buf
+                    const rbuf = new u8([0, 0, dat[bt++]]);
+                    dts[i] = {
+                        s: rbuf.subarray(2, 3),
+                        n: rbuf.subarray(0, 1),
+                        t: new u16(rbuf.buffer, 0, 1),
+                        b: 0
+                    };
+                }
+                else if (md == 2) {
+                    // accuracy log 8 for offsets, 9 for others
+                    [bt, dts[i]] = rfse(dat, bt, 9 - (i & 1));
+                }
+                else if (md == 3) {
+                    if (!st.t)
+                        err(0);
+                    dts[i] = st.t[i];
+                }
+            }
+            const [mlt, oct, llt] = st.t = dts;
+            const lb = dat[ebt - 1];
+            if (!lb)
+                err(0);
+            let spos = (ebt << 3) - 8 + msb(lb) - llt.b, cbt = spos >> 3, oubt = 0;
+            let lst = ((dat[cbt] | (dat[cbt + 1] << 8)) >> (spos & 7)) & ((1 << llt.b) - 1);
+            cbt = (spos -= oct.b) >> 3;
+            let ost = ((dat[cbt] | (dat[cbt + 1] << 8)) >> (spos & 7)) & ((1 << oct.b) - 1);
+            cbt = (spos -= mlt.b) >> 3;
+            let mst = ((dat[cbt] | (dat[cbt + 1] << 8)) >> (spos & 7)) & ((1 << mlt.b) - 1);
+            for (++ns; --ns;) {
+                const llc = llt.s[lst];
+                const lbtr = llt.n[lst];
+                const mlc = mlt.s[mst];
+                const mbtr = mlt.n[mst];
+                const ofc = oct.s[ost];
+                const obtr = oct.n[ost];
+                cbt = (spos -= ofc) >> 3;
+                const ofp = 1 << ofc;
+                let off = ofp + (((dat[cbt] | (dat[cbt + 1] << 8) | (dat[cbt + 2] << 16) | (dat[cbt + 3] << 24)) >>> (spos & 7)) & (ofp - 1));
+                cbt = (spos -= mlb[mlc]) >> 3;
+                let ml = mlbl[mlc] + (((dat[cbt] | (dat[cbt + 1] << 8) | (dat[cbt + 2] << 16)) >> (spos & 7)) & ((1 << mlb[mlc]) - 1));
+                cbt = (spos -= llb[llc]) >> 3;
+                const ll = llbl[llc] + (((dat[cbt] | (dat[cbt + 1] << 8) | (dat[cbt + 2] << 16)) >> (spos & 7)) & ((1 << llb[llc]) - 1));
+                cbt = (spos -= lbtr) >> 3;
+                lst = llt.t[lst] + (((dat[cbt] | (dat[cbt + 1] << 8)) >> (spos & 7)) & ((1 << lbtr) - 1));
+                cbt = (spos -= mbtr) >> 3;
+                mst = mlt.t[mst] + (((dat[cbt] | (dat[cbt + 1] << 8)) >> (spos & 7)) & ((1 << mbtr) - 1));
+                cbt = (spos -= obtr) >> 3;
+                ost = oct.t[ost] + (((dat[cbt] | (dat[cbt + 1] << 8)) >> (spos & 7)) & ((1 << obtr) - 1));
+                if (off > 3) {
+                    st.o[2] = st.o[1];
+                    st.o[1] = st.o[0];
+                    st.o[0] = off -= 3;
+                }
+                else {
+                    const idx = off - (ll != 0);
+                    if (idx) {
+                        off = idx == 3 ? st.o[0] - 1 : st.o[idx];
+                        if (idx > 1)
+                            st.o[2] = st.o[1];
+                        st.o[1] = st.o[0];
+                        st.o[0] = off;
+                    }
+                    else
+                        off = st.o[0];
+                }
+                for (let i = 0; i < ll; ++i) {
+                    buf[oubt + i] = buf[spl + i];
+                }
+                oubt += ll, spl += ll;
+                let stin = oubt - off;
+                if (stin < 0) {
+                    let len = -stin;
+                    const bs = st.e + stin;
+                    if (len > ml)
+                        len = ml;
+                    for (let i = 0; i < len; ++i) {
+                        buf[oubt + i] = st.w[bs + i];
+                    }
+                    oubt += len, ml -= len, stin = 0;
+                }
+                for (let i = 0; i < ml; ++i) {
+                    buf[oubt + i] = buf[stin + i];
+                }
+                oubt += ml;
+            }
+            if (oubt != spl) {
+                while (spl < buf.length) {
+                    buf[oubt++] = buf[spl++];
+                }
+            }
+            else
+                oubt = buf.length;
+            if (out)
+                st.y += oubt;
+            else
+                buf = slc(buf, 0, oubt);
+        }
+        else if (out) {
+            st.y += lss;
+            if (spl) {
+                for (let i = 0; i < lss; ++i) {
+                    buf[i] = buf[spl + i];
+                }
+            }
+        }
+        else if (spl)
+            buf = slc(buf, spl);
+        st.b = ebt;
+        return buf;
+    }
+    err(2);
+};
+// concat
+const cct = (bufs, ol) => {
+    if (bufs.length == 1)
+        return bufs[0];
+    const buf = new u8(ol);
+    for (let i = 0, b = 0; i < bufs.length; ++i) {
+        const chk = bufs[i];
+        buf.set(chk, b);
+        b += chk.length;
+    }
+    return buf;
+};
+/**
+ * Decompresses Zstandard data
+ * @param dat The input data
+ * @param buf The output buffer. If unspecified, the function will allocate
+ *            exactly enough memory to fit the decompressed data. If your
+ *            data has multiple frames and you know the output size, specifying
+ *            it will yield better performance.
+ * @returns The decompressed data
+ */
+function decompress(dat, buf) {
+    const bufs = [], nb = +!buf;
+    let bt = 0, ol = 0;
+    for (; dat.length;) {
+        const st = rzfh(dat, nb || buf);
+        if (typeof st == 'object') {
+            if (nb) {
+                buf = null;
+                if (st.w.length == st.u) {
+                    bufs.push(buf = st.w);
+                    ol += st.u;
+                }
+            }
+            else {
+                bufs.push(buf);
+                st.e = 0;
+            }
+            for (; !st.l;) {
+                const blk = rzb(dat, st, buf);
+                if (!blk)
+                    err(5);
+                if (buf)
+                    st.e = st.y;
+                else {
+                    bufs.push(blk);
+                    ol += blk.length;
+                    cpw(st.w, 0, blk.length);
+                    st.w.set(blk, st.w.length - blk.length);
+                }
+            }
+            bt = st.b + (st.c * 4);
+        }
+        else
+            bt = st;
+        dat = dat.subarray(bt);
+    }
+    return cct(bufs, ol);
+}
+/**
+ * Decompressor for Zstandard streamed data
+ */
+class Decompress {
+    /**
+     * Creates a Zstandard decompressor
+     * @param ondata The handler for stream data
+     */
+    constructor(ondata) {
+        this.ondata = ondata;
+        this.c = [];
+        this.l = 0;
+        this.z = 0;
+    }
+    /**
+     * Pushes data to be decompressed
+     * @param chunk The chunk of data to push
+     * @param final Whether or not this is the last chunk in the stream
+     */
+    push(chunk, final) {
+        if (typeof this.s == 'number') {
+            const sub = Math.min(chunk.length, this.s);
+            chunk = chunk.subarray(sub);
+            this.s -= sub;
+        }
+        const sl = chunk.length;
+        const ncs = sl + this.l;
+        if (!this.s) {
+            if (final) {
+                if (!ncs) {
+                    this.ondata(new u8(0), true);
+                    return;
+                }
+                // min for frame + one block
+                if (ncs < 5)
+                    err(5);
+            }
+            else if (ncs < 18) {
+                this.c.push(chunk);
+                this.l = ncs;
+                return;
+            }
+            if (this.l) {
+                this.c.push(chunk);
+                chunk = cct(this.c, ncs);
+                this.c = [];
+                this.l = 0;
+            }
+            if (typeof (this.s = rzfh(chunk)) == 'number')
+                return this.push(chunk, final);
+        }
+        if (typeof this.s != 'number') {
+            if (ncs < (this.z || 3)) {
+                if (final)
+                    err(5);
+                this.c.push(chunk);
+                this.l = ncs;
+                return;
+            }
+            if (this.l) {
+                this.c.push(chunk);
+                chunk = cct(this.c, ncs);
+                this.c = [];
+                this.l = 0;
+            }
+            if (!this.z && ncs < (this.z = (chunk[this.s.b] & 2) ? 4 : 3 + ((chunk[this.s.b] >> 3) | (chunk[this.s.b + 1] << 5) | (chunk[this.s.b + 2] << 13)))) {
+                if (final)
+                    err(5);
+                this.c.push(chunk);
+                this.l = ncs;
+                return;
+            }
+            else
+                this.z = 0;
+            for (;;) {
+                const blk = rzb(chunk, this.s);
+                if (!blk) {
+                    if (final)
+                        err(5);
+                    const adc = chunk.subarray(this.s.b);
+                    this.s.b = 0;
+                    this.c.push(adc), this.l += adc.length;
+                    return;
+                }
+                else {
+                    this.ondata(blk, false);
+                    cpw(this.s.w, 0, blk.length);
+                    this.s.w.set(blk, this.s.w.length - blk.length);
+                }
+                if (this.s.l) {
+                    const rest = chunk.subarray(this.s.b);
+                    this.s = this.s.c * 4;
+                    this.push(rest, final);
+                    return;
+                }
+            }
+        }
+        else if (final)
+            err(5);
+    }
+}
+exports.Decompress = Decompress;
+
+return exports;
+})();
+
+</script>
+<script>
+/** Bounded browser reader adapted from pixso-plugin-base/tools/pix-reader/kiwi.js. */
+var PixsoKiwi = (function () {
+  'use strict';
+  function Reader(bytes) { this.bytes = bytes; this.view = new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength); this.offset = 0; }
+  Reader.prototype.byte = function () {
+    if (this.offset >= this.bytes.length) { throw new Error('Неожиданный конец данных Kiwi'); }
+    return this.bytes[this.offset++];
+  };
+  Reader.prototype.varint = function () {
+    var result = 0;
+    for (var shift = 0; shift <= 28; shift += 7) {
+      var byte = this.byte(); result |= (byte & 127) << shift;
+      if (!(byte & 128)) { return result >>> 0; }
+    }
+    throw new Error('Некорректное целое число Kiwi');
+  };
+  Reader.prototype.svarint = function () { var value = this.varint(); return (value & 1) ? ~(value >>> 1) : value >>> 1; };
+  Reader.prototype.float = function () {
+    if (this.bytes[this.offset] === 0) { this.offset++; return 0; }
+    if (this.offset + 4 > this.bytes.length) { throw new Error('Неожиданный конец float Kiwi'); }
+    var bits = this.view.getUint32(this.offset,true); this.offset += 4;
+    var buffer = new DataView(new ArrayBuffer(4)); buffer.setUint32(0,((bits << 23) | (bits >>> 9)) >>> 0,true);
+    return buffer.getFloat32(0,true);
+  };
+  Reader.prototype.string = function () {
+    var start = this.offset;
+    while (this.byte() !== 0) {}
+    return new TextDecoder().decode(this.bytes.subarray(start,this.offset-1));
+  };
+  function parseSchema(bytes) {
+    var reader = new Reader(bytes), count = reader.varint(), definitions = [];
+    if (count > bytes.length) { throw new Error('Некорректная схема Kiwi'); }
+    for (var i = 0; i < count; i++) {
+      var name = reader.string(), kind = reader.byte(), fieldCount = reader.varint(), fields = [], byId = Object.create(null);
+      if (kind > 2 || fieldCount > bytes.length) { throw new Error('Некорректное определение Kiwi'); }
+      for (var j = 0; j < fieldCount; j++) {
+        var field = { name:reader.string(),type:reader.svarint(),array:!!reader.byte(),id:reader.varint() };
+        fields.push(field); byId[field.id] = field;
+      }
+      definitions.push({ name:name,kind:kind,fields:fields,byId:byId });
+    }
+    if (reader.offset !== bytes.length) { throw new Error('Неподдерживаемая версия схемы Kiwi'); }
+    return definitions;
+  }
+  function decode(bytes, definitions) {
+    var reader = new Reader(bytes);
+    function value(type,depth) {
+      if (depth > 256) { throw new Error('Превышена глубина вложенности Kiwi'); }
+      switch (type) {
+        case -1:return !!reader.byte();
+        case -2:return reader.byte();
+        case -3:return reader.svarint();
+        case -4:return reader.varint();
+        case -5:return reader.float();
+        case -6:return reader.string();
+      }
+      var definition = definitions[type];
+      if (!definition) { throw new Error('Неизвестный тип Kiwi'); }
+      if (definition.kind === 0) {
+        var id = reader.varint(), field = definition.byId[id];
+        return field ? field.name : id;
+      }
+      var object = {};
+      if (definition.kind === 1) {
+        definition.fields.forEach(function (field) { object[field.name] = fieldValue(field,depth+1); });
+      } else {
+        while (true) {
+          var fieldId = reader.varint();
+          if (!fieldId) { break; }
+          var next = definition.byId[fieldId];
+          if (!next) { throw new Error('Неизвестное поле Kiwi · ' + definition.name + '.' + fieldId); }
+          object[next.name] = fieldValue(next,depth+1);
+        }
+      }
+      return object;
+    }
+    function fieldValue(field,depth) {
+      if (!field.array) { return value(field.type,depth); }
+      var count = reader.varint(), result = [];
+      if (count > bytes.length - reader.offset) { throw new Error('Некорректная длина массива Kiwi'); }
+      for (var i = 0; i < count; i++) { result.push(value(field.type,depth)); }
+      return result;
+    }
+    var root = definitions.findIndex(function (definition) {
+      return definition.kind === 2 && definition.fields.some(function (field) { return field.name === 'pixsoNodes'; });
+    });
+    if (root < 0) { throw new Error('В схеме отсутствует описание документа Pixso'); }
+    var result = value(root,0);
+    if (reader.offset !== bytes.length) { throw new Error('Документ Kiwi прочитан не полностью'); }
+    return result;
+  }
+  function resourceHashes(document) {
+    var resources = new Map(), stack = [{value:document,path:'Документ'}];
+    while (stack.length) {
+      var item = stack.pop(), object = item.value;
+      if (!object || typeof object !== 'object') { continue; }
+      if (Array.isArray(object.hash) && object.hash.length === 20) {
+        var hash = object.hash.map(function (byte) { return ('0' + byte.toString(16)).slice(-2); }).join('');
+        if (!resources.has(hash)) { resources.set(hash,{hash:hash,layers:[]}); }
+        resources.get(hash).layers.push(item.path);
+      }
+      Object.keys(object).forEach(function (key) {
+        if (key !== 'hash' && object[key] && typeof object[key] === 'object') {
+          stack.push({value:object[key],path:item.path+' / '+String(object.name || key)});
+        }
+      });
+    }
+    return Array.from(resources.values());
+  }
+  return {parseSchema:parseSchema,decode:decode,resourceHashes:resourceHashes};
+})();
+
+</script>
+<script>
+/** ZIP container repair. Original compressed document and schema bytes are preserved. */
+var PortablePix = (function () {
+  'use strict';
+  var encoder = new TextEncoder(), decoder = new TextDecoder('utf-8', { fatal: true });
+  var table = new Uint32Array(256);
+  for (var i = 0; i < 256; i++) {
+    var crc = i;
+    for (var bit = 0; bit < 8; bit++) { crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0); }
+    table[i] = crc >>> 0;
+  }
+  function crc32(bytes) {
+    var result = 0xffffffff;
+    for (var i = 0; i < bytes.length; i++) { result = (result >>> 8) ^ table[(result ^ bytes[i]) & 255]; }
+    return (result ^ 0xffffffff) >>> 0;
+  }
+  // SHA-1 is the resource identifier used by Pixso, including in an origin-null iframe.
+  function sha1(bytes) {
+    var length = Math.ceil((bytes.length + 9) / 64) * 64;
+    var padded = new Uint8Array(length); padded.set(bytes); padded[bytes.length] = 128;
+    var view = new DataView(padded.buffer);
+    view.setUint32(length - 8, Math.floor(bytes.length / 0x20000000));
+    view.setUint32(length - 4, (bytes.length * 8) >>> 0);
+    var h0 = 0x67452301, h1 = 0xefcdab89, h2 = 0x98badcfe, h3 = 0x10325476, h4 = 0xc3d2e1f0;
+    var words = new Int32Array(80);
+    function rotate(value, count) { return (value << count) | (value >>> (32 - count)); }
+    for (var block = 0; block < length; block += 64) {
+      var t;
+      for (t = 0; t < 16; t++) { words[t] = view.getInt32(block + t * 4); }
+      for (t = 16; t < 80; t++) { words[t] = rotate(words[t-3] ^ words[t-8] ^ words[t-14] ^ words[t-16], 1); }
+      var a = h0, b = h1, c = h2, d = h3, e = h4;
+      for (t = 0; t < 80; t++) {
+        var f, k;
+        if (t < 20) { f = (b & c) | (~b & d); k = 0x5a827999; }
+        else if (t < 40) { f = b ^ c ^ d; k = 0x6ed9eba1; }
+        else if (t < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8f1bbcdc; }
+        else { f = b ^ c ^ d; k = 0xca62c1d6; }
+        var next = (rotate(a, 5) + f + e + k + words[t]) | 0;
+        e = d; d = c; c = rotate(b, 30); b = a; a = next;
+      }
+      h0 = (h0 + a) | 0; h1 = (h1 + b) | 0; h2 = (h2 + c) | 0; h3 = (h3 + d) | 0; h4 = (h4 + e) | 0;
+    }
+    return [h0,h1,h2,h3,h4].map(function (value) { return ('00000000' + (value >>> 0).toString(16)).slice(-8); }).join('');
+  }
+  function readZip(input) {
+    var bytes = new Uint8Array(input), view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    function u16(offset) { return view.getUint16(offset, true); }
+    function u32(offset) { return view.getUint32(offset, true); }
+    function bound(offset, size) {
+      if (offset < 0 || size < 0 || offset + size > bytes.length) { throw new Error('Повреждён ZIP-контейнер Pixso'); }
+    }
+    var end = -1;
+    for (var at = bytes.length - 22; at >= Math.max(0, bytes.length - 65557); at--) {
+      if (u32(at) === 0x06054b50 && at + 22 + u16(at + 20) === bytes.length) { end = at; break; }
+    }
+    if (end < 0) { throw new Error('Экспорт Pixso имеет неподдерживаемый формат контейнера'); }
+    if (u16(end + 4) || u16(end + 6) || u16(end + 8) !== u16(end + 10)) { throw new Error('Многотомные ZIP не поддерживаются'); }
+    var count = u16(end + 10), centralSize = u32(end + 12), cursor = u32(end + 16);
+    if (count === 65535 || cursor === 0xffffffff || centralSize === 0xffffffff) { throw new Error('ZIP64 не поддерживается этой версией'); }
+    bound(cursor, centralSize);
+    if (cursor + centralSize !== end) { throw new Error('Неподдерживаемая структура ZIP'); }
+    var entries = [], names = new Set(), centralEnd = end;
+    for (var i = 0; i < count; i++) {
+      bound(cursor, 46);
+      if (u32(cursor) !== 0x02014b50) { throw new Error('Повреждён каталог ZIP'); }
+      var flags = u16(cursor + 8), method = u16(cursor + 10);
+      var compressed = u32(cursor + 20), size = u32(cursor + 24);
+      var nameSize = u16(cursor + 28), extraSize = u16(cursor + 30), commentSize = u16(cursor + 32);
+      bound(cursor + 46, nameSize + extraSize + commentSize);
+      var name = decoder.decode(bytes.subarray(cursor + 46, cursor + 46 + nameSize));
+      if (names.has(name)) { throw new Error('Повторяющееся имя в ZIP · ' + name); }
+      if (name.indexOf('\\') >= 0 || name[0] === '/' || name.split('/').indexOf('..') >= 0) { throw new Error('Некорректный путь в ZIP'); }
+      names.add(name);
+      if ((flags & 1) || (method !== 0 && method !== 8)) { throw new Error('Неподдерживаемое сжатие ZIP · ' + name); }
+      if (compressed === 0xffffffff || size === 0xffffffff || u16(cursor + 34)) { throw new Error('ZIP64 и многотомные ZIP не поддерживаются'); }
+      var local = u32(cursor + 42); bound(local, 30);
+      if (u32(local) !== 0x04034b50) { throw new Error('Повреждён заголовок ZIP · ' + name); }
+      var localNameSize = u16(local + 26), start = local + 30 + localNameSize + u16(local + 28);
+      bound(local + 30, localNameSize);
+      var localName = decoder.decode(bytes.subarray(local + 30, local + 30 + localNameSize));
+      if (localName !== name || u16(local + 8) !== method) { throw new Error('Заголовки ZIP расходятся · ' + name); }
+      bound(start, compressed);
+      if (start + compressed > u32(end + 16)) { throw new Error('Данные ZIP пересекают каталог'); }
+      entries.push({ name:name, method:method, crc:u32(cursor + 16), size:size,
+        time:u16(cursor + 12), date:u16(cursor + 14), attrs:u32(cursor + 38),
+        data:bytes.subarray(start, start + compressed) });
+      cursor += 46 + nameSize + extraSize + commentSize;
+    }
+    if (cursor !== centralEnd) { throw new Error('Некорректная длина каталога ZIP'); }
+    return entries;
+  }
+  function stored(name, data) {
+    return { name:name, method:0, crc:crc32(data), size:data.length, data:data, time:0, date:33, attrs:0 };
+  }
+  function writeZip(entries) {
+    if (entries.length >= 65535) { throw new Error('Слишком много ресурсов для обычного ZIP'); }
+    var localParts = [], centralParts = [], offset = 0, centralSize = 0;
+    entries.forEach(function (entry) {
+      var name = encoder.encode(entry.name);
+      if (name.length > 65535 || entry.data.length >= 0xffffffff || entry.size >= 0xffffffff) { throw new Error('Превышен размер обычного ZIP'); }
+      var local = new Uint8Array(30 + name.length), lv = new DataView(local.buffer);
+      lv.setUint32(0, 0x04034b50, true); lv.setUint16(4, 20, true); lv.setUint16(6, 0x800, true);
+      lv.setUint16(8, entry.method, true); lv.setUint16(10, entry.time, true); lv.setUint16(12, entry.date, true);
+      lv.setUint32(14, entry.crc, true); lv.setUint32(18, entry.data.length, true); lv.setUint32(22, entry.size, true);
+      lv.setUint16(26, name.length, true); local.set(name, 30);
+      var central = new Uint8Array(46 + name.length), cv = new DataView(central.buffer);
+      cv.setUint32(0, 0x02014b50, true); cv.setUint16(4, 20, true); cv.setUint16(6, 20, true); cv.setUint16(8, 0x800, true);
+      cv.setUint16(10, entry.method, true); cv.setUint16(12, entry.time, true); cv.setUint16(14, entry.date, true);
+      cv.setUint32(16, entry.crc, true); cv.setUint32(20, entry.data.length, true); cv.setUint32(24, entry.size, true);
+      cv.setUint16(28, name.length, true); cv.setUint32(38, entry.attrs, true); cv.setUint32(42, offset, true); central.set(name, 46);
+      localParts.push(local, entry.data); centralParts.push(central);
+      offset += local.length + entry.data.length; centralSize += central.length;
+    });
+    if (offset + centralSize + 22 >= 0xffffffff) { throw new Error('Файл требует ZIP64'); }
+    var end = new Uint8Array(22), ev = new DataView(end.buffer);
+    ev.setUint32(0, 0x06054b50, true); ev.setUint16(8, entries.length, true); ev.setUint16(10, entries.length, true);
+    ev.setUint32(12, centralSize, true); ev.setUint32(16, offset, true);
+    return new Blob(localParts.concat(centralParts, [end]), { type:'application/zip' });
+  }
+  async function unpack(entry) {
+    var bytes;
+    if (entry.method === 0) { bytes = entry.data; }
+    else {
+      try {
+        var stream = new Blob([entry.data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+        bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+      } catch (error) { throw new Error('Не удалось проверить ресурс в исходном ZIP · ' + entry.name + ' · ' + error.message); }
+    }
+    if (bytes.length !== entry.size || crc32(bytes) !== entry.crc) { throw new Error('Повреждён ресурс · ' + entry.name); }
+    return bytes;
+  }
+  async function analyzeNative(nativeBytes) {
+    var entries = readZip(nativeBytes);
+    var schema = entries.find(function (entry) { return entry.name === 'pixso.binary'; });
+    var documentEntry = entries.find(function (entry) { return /\.pix$/i.test(entry.name); });
+    if (!schema || !documentEntry) { throw new Error('В контейнере отсутствуют документ или схема Pixso'); }
+    var definitions = PixsoKiwi.parseSchema(await unpack(schema));
+    var raw = await unpack(documentEntry);
+    if (new TextDecoder().decode(raw.subarray(0,8)) !== 'pixso-kw') { throw new Error('Неподдерживаемый заголовок документа Pixso'); }
+    var offset = -1;
+    for (var i = 8; i < Math.min(raw.length - 3,64); i++) {
+      if (raw[i] === 40 && raw[i+1] === 181 && raw[i+2] === 47 && raw[i+3] === 253) { offset = i; break; }
+    }
+    if (offset < 0) { throw new Error('Неподдерживаемое сжатие документа Pixso'); }
+    var decoded = fzstd.decompress(raw.subarray(offset));
+    var document = PixsoKiwi.decode(decoded,definitions);
+    return { images:PixsoKiwi.resourceHashes(document), nodes:(document.pixsoNodes || []).length,
+      pages:(document.pixsoNodes || []).filter(function (node) { return node.type === 'CANVAS' && node.name !== 'Internal Only Canvas'; }).length };
+  }
+  function isImage(bytes) {
+    return (bytes[0] === 137 && bytes[1] === 80 && bytes[2] === 78 && bytes[3] === 71) ||
+      (bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) ||
+      (bytes[0] === 71 && bytes[1] === 73 && bytes[2] === 70 && bytes[3] === 56) ||
+      (bytes[0] === 82 && bytes[1] === 73 && bytes[2] === 70 && bytes[3] === 70 && bytes[8] === 87 && bytes[9] === 69);
+  }
+  async function assemble(nativeBytes, inventory, images, progress) {
+    var entries = readZip(nativeBytes), byName = new Map(entries.map(function (entry) { return [entry.name, entry]; }));
+    if (!byName.has('pixso.binary') || !entries.some(function (entry) { return /\.pix$/i.test(entry.name); })) {
+      throw new Error('Структура экспорта отличается от проверенного формата .pix');
+    }
+    var added = 0, verified = 0;
+    for (var i = 0; i < inventory.length; i++) {
+      var image = inventory[i], hash = image.hash;
+      if (!/^[a-f0-9]{40}$/.test(hash)) { throw new Error('Некорректный идентификатор изображения'); }
+      var name = hash + '.png', existing = byName.get(name);
+      var data = images.get(hash);
+      if (!data && existing) { data = await unpack(existing); }
+      if (!data) { throw new Error('Не сохранено изображение ' + hash + '\n' + image.layers.join('\n')); }
+      if (sha1(data) !== hash || !isImage(data)) { throw new Error('Данные изображения не соответствуют идентификатору · ' + hash); }
+      var entry = stored(name, data);
+      if (existing) { entries[entries.indexOf(existing)] = entry; }
+      else { entries.push(entry); added++; }
+      byName.set(name, entry); verified++;
+      if (progress) { progress(i + 1, inventory.length); }
+      await new Promise(function (resolve) { setTimeout(resolve, 0); });
+    }
+    var blob = writeZip(entries);
+    return { blob:blob, added:added, verified:verified, entries:entries.length };
+  }
+  function filename(value) {
+    return (String(value || 'Макет').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/\.pix$/i, '').trim() || 'Макет') + '.pix';
+  }
+  return { analyzeNative:analyzeNative, crc32:crc32, sha1:sha1, readZip:readZip, writeZip:writeZip, stored:stored, unpack:unpack, assemble:assemble, filename:filename };
+})();
+</script>
+<script>
+'use strict';
+var state = { connected:false, supported:false, busy:false, acked:false, runId:'', inventory:[], images:new Map(), transfers:new Map(), native:null, url:'', counter:0, envelope:null, pluginId:'', transport:null, channels:[], filenameEdited:false };
+function el(id) { return document.getElementById(id); }
+function log(text) { el('log').textContent += String(text) + '\n'; }
+function status(text, kind) { el('status').textContent = text; el('status').className = 'status ' + (kind || ''); }
+function revealLog() { el('log').classList.remove('hidden'); el('logToggle').textContent = 'Скрыть журнал'; el('logToggle').setAttribute('aria-expanded','true'); }
+function busy(value) {
+  state.busy = value; el('export').disabled = value || !state.supported;
+  el('cancel').classList.toggle('hidden', !value); el('filename').disabled = value;
+}
+var transports = [];
+try { if (window.parent !== window) { transports.push({ name:'parent', win:window.parent }); } } catch (e) {}
+try { if (window.top !== window && window.top !== window.parent) { transports.push({ name:'top', win:window.top }); } } catch (e) {}
+function post(transport, message) {
+  if (!message.__id) { message.__id = 'ui-' + (++state.counter); }
+  var envelope = Object.assign({}, state.envelope || {}, { pluginMessage:message });
+  if (state.pluginId) { envelope.pluginId = state.pluginId; }
+  var isDev = false;
+  try { isDev = window.location.origin === 'http://localhost:5201'; } catch (e) {}
+  if (isDev && transport.win === window.parent) { envelope = { __fromPluginUi:true, payload:envelope }; }
+  transport.win.postMessage(envelope, '*');
+  return message.__id;
+}
+function send(message) {
+  if (state.transport) { return post(state.transport, message); }
+  if (transports.length) { return post(transports[0], message); }
+  return '';
+}
+function handshake() { transports.forEach(function (transport) { post(transport, { type:'ui-ready', via:transport.name }); }); }
+function clearResult() {
+  if (state.url) { URL.revokeObjectURL(state.url); state.url = ''; }
+  el('download').classList.add('hidden'); el('download').removeAttribute('href');
+}
+function releaseData() { state.images.clear(); state.transfers.clear(); state.native = null; }
+function fail(error) {
+  var wasBusy = state.busy;
+  var text = error.message || String(error);
+  var missing = text.indexOf('Не сохранено изображение') === 0;
+  status(missing ? 'Не удалось встроить все изображения' : text, 'error');
+  if (missing) { el('summary').textContent = 'Отсутствующие ресурсы перечислены в журнале'; }
+  log(text); revealLog();
+  if (wasBusy) { send({ type:'cancel' }); }
+  state.runId = ''; busy(false); releaseData();
+}
+function startExport() {
+  clearResult(); releaseData(); state.inventory = []; state.acked = false; el('log').textContent = '';
+  el('export').className = 'primary'; el('export').textContent = 'Экспортировать .pix';
+  busy(true); status('Подготовка экспорта…');
+  var message = { type:'export', __id:'ui-' + (++state.counter) };
+  state.runId = message.__id;
+  send(message);
+  setTimeout(function () {
+    if (state.busy && !state.acked && state.runId === message.__id) { fail(new Error('Команда не дошла до Pixso. Перезапустите плагин и проверьте версию клиента')); }
+  }, 3500);
+}
+async function finishExport() {
+  var runId = state.runId;
+  status('Проверяются изображения и собирается .pix…');
+  if (state.transfers.size || !state.native) { throw new Error('Переданы не все данные документа'); }
+  var result = await PortablePix.assemble(state.native, state.inventory, state.images, function (done, total) {
+    if (runId !== state.runId) { throw new Error('Экспорт остановлен'); }
+    status('Проверяются изображения · ' + done + ' / ' + total);
+  });
+  if (runId !== state.runId) { return; }
+  state.url = URL.createObjectURL(result.blob);
+  var download = el('download'); download.href = state.url; download.download = PortablePix.filename(el('filename').value);
+  download.classList.remove('hidden');
+  status('Файл собран', 'success');
+  el('summary').textContent = 'Проверено ресурсов изображений · ' + result.verified + ' · Размер файла · ' + (result.blob.size / 1048576).toFixed(1) + ' МБ';
+  log('Встроено ресурсов изображений · ' + result.verified + '\nДобавлено в контейнер · ' + result.added + '\nСтруктура документа сохранена');
+  busy(false); releaseData(); state.runId = '';
+  el('export').className = 'secondary'; el('export').textContent = 'Экспортировать ещё раз';
+  // Explicit download link remains available when the host blocks automatic downloads.
+  try { download.click(); } catch (error) { log('Автоскачивание недоступно · нажмите «Скачать .pix»'); }
+}
+async function receive(event) {
+  var raw = event.data, message = raw && raw.pluginMessage;
+  if (!message || typeof message.type !== 'string') { return; }
+  if (!transports.some(function (transport) { return event.source === transport.win; })) { return; }
+  if (!state.envelope) {
+    state.envelope = {};
+    Object.keys(raw).forEach(function (key) { if (key !== 'pluginMessage') { state.envelope[key] = raw[key]; } });
+  }
+  try {
+    if (message.type === 'hello') {
+      state.connected = true; state.supported = message.supported === true; state.pluginId = message.pluginId;
+      state.channels = message.channels || [];
+      state.transport = transports.find(function (transport) { return transport.name === message.via; }) || state.transport;
+      if (!state.filenameEdited) { el('filename').value = PortablePix.filename(message.name); }
+      if (!state.busy && !state.url) {
+        status(state.supported ? 'Документ доступен' : 'Экспорт недоступен в этой версии Pixso', state.supported ? '' : 'error');
+        el('summary').textContent = state.supported ? 'Будут проверены изображения на всех страницах' : 'В API отсутствует exportFileAsync';
+      }
+      el('export').disabled = state.busy || !state.supported;
+      return;
+    }
+    if (message.runId && message.runId !== state.runId) { return; }
+    if (message.type === 'export-start') { state.acked = true; log('Связь с Pixso · ' + state.channels.join(', ')); }
+    if (message.type === 'progress') { status(message.message); }
+    if (message.type === 'analyze-document') {
+      status('Проверяются ссылки на изображения внутри .pix…');
+      if (!state.native) { throw new Error('Данные документа не получены'); }
+      var index = await PortablePix.analyzeNative(state.native);
+      if (message.runId !== state.runId) { return; }
+      state.inventory = index.images;
+      el('summary').textContent = 'Страниц · ' + index.pages + ' · Слоёв · ' + index.nodes + ' · Ресурсов изображений · ' + index.images.length;
+      index.images.forEach(function (image) { log(image.hash + '\n  ' + image.layers.join('\n  ')); });
+      send({type:'resource-list',runId:message.runId,images:index.images});
+    }
+    if (message.type === 'binary-start') {
+      if (!Number.isSafeInteger(message.size) || message.size < 1 || message.size > 0x7fffffff) { throw new Error('Некорректный размер передаваемого ресурса'); }
+      var key = message.kind + ':' + message.id;
+      if (state.transfers.has(key)) { throw new Error('Повторное начало передачи ресурса'); }
+      state.transfers.set(key, { data:new Uint8Array(message.size), received:0 });
+    }
+    if (message.type === 'binary-chunk') {
+      var transfer = state.transfers.get(message.kind + ':' + message.id);
+      if (!transfer || message.offset !== transfer.received || !Array.isArray(message.bytes) || !message.bytes.length || transfer.received + message.bytes.length > transfer.data.length) {
+        throw new Error('Нарушена последовательность передачи данных');
+      }
+      transfer.data.set(message.bytes, message.offset); transfer.received += message.bytes.length;
+      send({ type:'chunk-ack', runId:message.runId, key:message.key });
+    }
+    if (message.type === 'binary-end') {
+      var resourceKey = message.kind + ':' + message.id, resource = state.transfers.get(resourceKey);
+      if (!resource || resource.received !== resource.data.length) { throw new Error('Ресурс передан не полностью'); }
+      if (message.kind === 'document') { state.native = resource.data; }
+      else { state.images.set(message.id, resource.data); }
+      state.transfers.delete(resourceKey);
+    }
+    if (message.type === 'image-error') { log('Не прочитано через API · ' + message.hash + ' · ' + message.message + '\n' + message.layers.join('\n')); }
+    if (message.type === 'export-done') { await finishExport(); }
+    if (message.type === 'error') { throw new Error(message.message); }
+  } catch (error) { fail(error); }
+}
+el('export').onclick = startExport;
+el('filename').addEventListener('input', function () { state.filenameEdited = true; });
+el('download').onclick = function () { el('download').download = PortablePix.filename(el('filename').value); };
+el('cancel').onclick = function () { fail(new Error('Экспорт остановлен')); };
+el('logToggle').onclick = function () {
+  var hidden = el('log').classList.toggle('hidden');
+  el('logToggle').textContent = hidden ? 'Показать журнал' : 'Скрыть журнал';
+  el('logToggle').setAttribute('aria-expanded', String(!hidden));
+};
+window.addEventListener('message', receive);
+window.addEventListener('unload', function () { if (state.url) { URL.revokeObjectURL(state.url); } });
+handshake();
+setTimeout(function () { if (!state.connected) { handshake(); } }, 700);
+setTimeout(function () { if (!state.connected) { handshake(); } }, 1800);
+setTimeout(function () {
+  if (!state.connected) { status('Нет связи с Pixso', 'error'); el('summary').textContent = 'Перезапустите плагин и проверьте версию клиента'; }
+}, 5000);
+</script>
+</body>
+</html>

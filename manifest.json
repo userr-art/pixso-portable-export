@@ -1,0 +1,15 @@
+{
+  "id": "pixso_portable_export",
+  "name": "Pixso · Экспорт с изображениями",
+  "main": "./main.js",
+  "ui": "./ui.html",
+  "permissions": [
+    "activeDocument",
+    "currentPage",
+    "currentSelection"
+  ],
+  "editorType": [
+    "pixso",
+    "dev"
+  ]
+}
