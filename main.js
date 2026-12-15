@@ -10,6 +10,7 @@ var PLUGIN_ID = String(prop(API, 'pluginId') || 'pixso_portable_export');
 var channels = [], seenIds = Object.create(null), seenOrder = [];
 var ready = false, running = false, activeRun = '', waiting = null;
 var CHUNK_SIZE = 128 * 1024;
+var VERSION = '0.2.0';
 
 function prop(object, key) {
   try { return object && object[key]; } catch (e) { return undefined; }
@@ -39,6 +40,7 @@ function handled(message) {
 }
 function hello(via) {
   send({ type: 'hello', via: via, pluginId: PLUGIN_ID, channels: channels,
+    version: VERSION,
     name: String(prop(prop(API, 'root'), 'name') || 'Макет'),
     supported: typeof prop(API, 'exportFileAsync') === 'function' });
 }
@@ -138,9 +140,9 @@ async function runExport(runId) {
   send({ type: 'export-start', runId: runId });
   try {
     if (typeof prop(API, 'exportFileAsync') !== 'function') { throw new Error('Эта версия Pixso не предоставляет exportFileAsync'); }
-    send({ type: 'progress', runId: runId, message: 'Загружаются страницы документа' });
+    send({ type: 'progress', runId: runId, stage:'pages', message: 'Загружаются страницы документа' });
     await loadPages(); checkCancelled(runId);
-    send({ type: 'progress', runId: runId, message: 'Экспортируется структура макета' });
+    send({ type: 'progress', runId: runId, stage:'export', message: 'Экспортируется структура макета' });
     var nativeFile = await timed(API.exportFileAsync(), 120000, 'Экспорт Pixso');
     checkCancelled(runId);
     await transfer(nativeFile, 'document', 'native', runId);
@@ -149,7 +151,8 @@ async function runExport(runId) {
     for (var i = 0; i < images.length; i++) {
       checkCancelled(runId);
       var image = images[i];
-      send({ type: 'progress', runId: runId, message: 'Читаются изображения · ' + (i + 1) + ' / ' + images.length });
+      send({ type: 'progress', runId: runId, stage:'images', done:i, total:images.length,
+        message: 'Читаются изображения · ' + (i + 1) + ' / ' + images.length });
       try {
         var handle = API.getImageByHash(image.hash);
         if (!handle || typeof handle.getBytesAsync !== 'function') { throw new Error('Ресурс недоступен в исходном документе'); }
@@ -160,6 +163,8 @@ async function runExport(runId) {
         checkCancelled(runId);
         send({ type: 'image-error', runId: runId, hash: image.hash, message: errorText(error), layers: image.layers });
       }
+      send({ type:'progress', runId:runId, stage:'images', done:i+1, total:images.length,
+        message:'Прочитано изображений · ' + (i+1) + ' / ' + images.length });
     }
     checkCancelled(runId);
     send({ type: 'export-done', runId: runId });
