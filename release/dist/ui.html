@@ -25,6 +25,11 @@ button,a.button { height:40px; border:0; border-radius:10px; padding:0 16px; dis
 .primary:hover { background:var(--accent-hover); }
 .secondary { background:var(--fill); color:var(--text); }
 button:disabled { opacity:.4; cursor:default; }
+.progress { display:flex; align-items:center; gap:12px; margin-top:12px; }
+progress { flex:1; min-width:0; height:8px; border:0; border-radius:4px; overflow:hidden; appearance:none; }
+progress::-webkit-progress-bar { background:var(--outline); border-radius:4px; }
+progress::-webkit-progress-value { background:var(--accent); border-radius:4px; transition:width .15s; }
+#percentage { min-width:36px; text-align:right; font-size:12px; font-variant-numeric:tabular-nums; }
 .hidden { display:none !important; }
 .details { flex:1; min-height:0; display:flex; flex-direction:column; }
 #logToggle { align-self:flex-start; height:32px; padding:0; background:none; color:var(--secondary); font-size:12px; }
@@ -38,12 +43,17 @@ button:disabled { opacity:.4; cursor:default; }
 <div class="card">
   <p id="status" class="status" role="status" aria-live="polite">Подключение к Pixso…</p>
   <p id="summary" class="description">Проверяется доступ к документу</p>
+  <div id="progress" class="progress hidden">
+    <progress id="progressBar" max="100" value="0" aria-label="Общий прогресс экспорта"></progress>
+    <span id="percentage">0%</span>
+  </div>
 </div>
 <div class="filename"><label for="filename">Имя файла</label><input id="filename" value="Макет.pix" autocomplete="off" spellcheck="false"></div>
 <div class="actions">
   <button id="export" class="primary" disabled>Экспортировать .pix</button>
   <button id="cancel" class="secondary hidden">Остановить</button>
-  <a id="download" class="button primary hidden">Скачать .pix</a>
+  <button id="download" class="secondary" disabled>Скачать .pix</button>
+  <a id="downloadLink" class="hidden" aria-hidden="true" tabindex="-1"></a>
 </div>
 <div class="details">
   <button id="logToggle" aria-expanded="false">Показать журнал</button>
@@ -935,8 +945,11 @@ var PixsoKiwi = (function () {
       if (!object || typeof object !== 'object') { continue; }
       if (Array.isArray(object.hash) && object.hash.length === 20) {
         var hash = object.hash.map(function (byte) { return ('0' + byte.toString(16)).slice(-2); }).join('');
-        if (!resources.has(hash)) { resources.set(hash,{hash:hash,layers:[]}); }
-        resources.get(hash).layers.push(item.path);
+        // All-zero references are empty resource slots, not SHA-1 image identifiers.
+        if (hash !== '0000000000000000000000000000000000000000') {
+          if (!resources.has(hash)) { resources.set(hash,{hash:hash,layers:[]}); }
+          resources.get(hash).layers.push(item.path);
+        }
       }
       Object.keys(object).forEach(function (key) {
         if (key !== 'hash' && object[key] && typeof object[key] === 'object') {
@@ -1081,7 +1094,7 @@ var PortablePix = (function () {
     if (bytes.length !== entry.size || crc32(bytes) !== entry.crc) { throw new Error('Повреждён ресурс · ' + entry.name); }
     return bytes;
   }
-  async function analyzeNative(nativeBytes) {
+  async function analyzeNative(nativeBytes, imageCache, progress) {
     var entries = readZip(nativeBytes);
     var schema = entries.find(function (entry) { return entry.name === 'pixso.binary'; });
     var documentEntry = entries.find(function (entry) { return /\.pix$/i.test(entry.name); });
@@ -1096,7 +1109,24 @@ var PortablePix = (function () {
     if (offset < 0) { throw new Error('Неподдерживаемое сжатие документа Pixso'); }
     var decoded = fzstd.decompress(raw.subarray(offset));
     var document = PixsoKiwi.decode(decoded,definitions);
-    return { images:PixsoKiwi.resourceHashes(document), nodes:(document.pixsoNodes || []).length,
+    var images = PixsoKiwi.resourceHashes(document), requiredImages = [], warnings = [];
+    var byName = new Map(entries.map(function (entry) { return [entry.name,entry]; }));
+    for (var imageIndex = 0; imageIndex < images.length; imageIndex++) {
+      var image = images[imageIndex], embedded = byName.get(image.hash + '.png'), available = false;
+      if (embedded) {
+        try {
+          var data = await unpack(embedded);
+          if (sha1(data) !== image.hash || !isImage(data)) { throw new Error('Контрольная сумма изображения не совпадает'); }
+          available = true;
+          if (imageCache) { imageCache.set(image.hash,data); }
+        } catch (error) { warnings.push(image.hash + ' · ' + error.message); }
+      }
+      if (!available) { requiredImages.push(image); }
+      if (progress) { progress(imageIndex + 1,images.length); }
+      await new Promise(function (resolve) { setTimeout(resolve,0); });
+    }
+    return { images:images, requiredImages:requiredImages, embeddedCount:images.length-requiredImages.length,
+      warnings:warnings, nodes:(document.pixsoNodes || []).length,
       pages:(document.pixsoNodes || []).filter(function (node) { return node.type === 'CANVAS' && node.name !== 'Internal Only Canvas'; }).length };
   }
   function isImage(bytes) {
@@ -1107,6 +1137,7 @@ var PortablePix = (function () {
   }
   async function assemble(nativeBytes, inventory, images, progress) {
     var entries = readZip(nativeBytes), byName = new Map(entries.map(function (entry) { return [entry.name, entry]; }));
+    var positions = new Map(entries.map(function (entry,index) { return [entry.name,index]; }));
     if (!byName.has('pixso.binary') || !entries.some(function (entry) { return /\.pix$/i.test(entry.name); })) {
       throw new Error('Структура экспорта отличается от проверенного формата .pix');
     }
@@ -1120,8 +1151,8 @@ var PortablePix = (function () {
       if (!data) { throw new Error('Не сохранено изображение ' + hash + '\n' + image.layers.join('\n')); }
       if (sha1(data) !== hash || !isImage(data)) { throw new Error('Данные изображения не соответствуют идентификатору · ' + hash); }
       var entry = stored(name, data);
-      if (existing) { entries[entries.indexOf(existing)] = entry; }
-      else { entries.push(entry); added++; }
+      if (existing) { entries[positions.get(name)] = entry; }
+      else { positions.set(name,entries.length); entries.push(entry); added++; }
       byName.set(name, entry); verified++;
       if (progress) { progress(i + 1, inventory.length); }
       await new Promise(function (resolve) { setTimeout(resolve, 0); });
@@ -1137,14 +1168,22 @@ var PortablePix = (function () {
 </script>
 <script>
 'use strict';
-var state = { connected:false, supported:false, busy:false, acked:false, runId:'', inventory:[], images:new Map(), transfers:new Map(), native:null, url:'', counter:0, envelope:null, pluginId:'', transport:null, channels:[], filenameEdited:false };
+var state = { connected:false, supported:false, busy:false, acked:false, runId:'', inventory:[], images:new Map(), transfers:new Map(), native:null, url:'', counter:0, envelope:null, pluginId:'', transport:null, channels:[], filenameEdited:false,
+  percent:0, completedResources:0, pendingResources:0, version:'' };
 function el(id) { return document.getElementById(id); }
 function log(text) { el('log').textContent += String(text) + '\n'; }
 function status(text, kind) { el('status').textContent = text; el('status').className = 'status ' + (kind || ''); }
+function setProgress(percent) {
+  state.percent = Math.max(state.percent,Math.min(100,Math.max(0,percent)));
+  el('progress').classList.remove('hidden');
+  el('progressBar').value = state.percent;
+  el('percentage').textContent = Math.floor(state.percent) + '%';
+}
 function revealLog() { el('log').classList.remove('hidden'); el('logToggle').textContent = 'Скрыть журнал'; el('logToggle').setAttribute('aria-expanded','true'); }
 function busy(value) {
   state.busy = value; el('export').disabled = value || !state.supported;
   el('cancel').classList.toggle('hidden', !value); el('filename').disabled = value;
+  el('download').disabled = value || !state.url;
 }
 var transports = [];
 try { if (window.parent !== window) { transports.push({ name:'parent', win:window.parent }); } } catch (e) {}
@@ -1167,7 +1206,8 @@ function send(message) {
 function handshake() { transports.forEach(function (transport) { post(transport, { type:'ui-ready', via:transport.name }); }); }
 function clearResult() {
   if (state.url) { URL.revokeObjectURL(state.url); state.url = ''; }
-  el('download').classList.add('hidden'); el('download').removeAttribute('href');
+  el('download').disabled = true; el('download').className = 'secondary';
+  el('downloadLink').removeAttribute('href');
 }
 function releaseData() { state.images.clear(); state.transfers.clear(); state.native = null; }
 function fail(error) {
@@ -1175,13 +1215,15 @@ function fail(error) {
   var text = error.message || String(error);
   var missing = text.indexOf('Не сохранено изображение') === 0;
   status(missing ? 'Не удалось встроить все изображения' : text, 'error');
-  if (missing) { el('summary').textContent = 'Отсутствующие ресурсы перечислены в журнале'; }
+  if (missing) { el('summary').textContent = 'Файл ещё не собран · отсутствующие ресурсы перечислены в журнале'; }
   log(text); revealLog();
   if (wasBusy) { send({ type:'cancel' }); }
   state.runId = ''; busy(false); releaseData();
 }
 function startExport() {
+  if (state.busy) { return; }
   clearResult(); releaseData(); state.inventory = []; state.acked = false; el('log').textContent = '';
+  state.percent = 0; state.completedResources = 0; state.pendingResources = 0; setProgress(0);
   el('export').className = 'primary'; el('export').textContent = 'Экспортировать .pix';
   busy(true); status('Подготовка экспорта…');
   var message = { type:'export', __id:'ui-' + (++state.counter) };
@@ -1193,23 +1235,30 @@ function startExport() {
 }
 async function finishExport() {
   var runId = state.runId;
+  setProgress(85);
   status('Проверяются изображения и собирается .pix…');
   if (state.transfers.size || !state.native) { throw new Error('Переданы не все данные документа'); }
   var result = await PortablePix.assemble(state.native, state.inventory, state.images, function (done, total) {
     if (runId !== state.runId) { throw new Error('Экспорт остановлен'); }
     status('Проверяются изображения · ' + done + ' / ' + total);
+    setProgress(85 + 14 * done / total);
   });
   if (runId !== state.runId) { return; }
   state.url = URL.createObjectURL(result.blob);
-  var download = el('download'); download.href = state.url; download.download = PortablePix.filename(el('filename').value);
-  download.classList.remove('hidden');
-  status('Файл собран', 'success');
+  el('download').className = 'primary';
+  setProgress(100);
+  status('Файл готов к скачиванию', 'success');
   el('summary').textContent = 'Проверено ресурсов изображений · ' + result.verified + ' · Размер файла · ' + (result.blob.size / 1048576).toFixed(1) + ' МБ';
   log('Встроено ресурсов изображений · ' + result.verified + '\nДобавлено в контейнер · ' + result.added + '\nСтруктура документа сохранена');
   busy(false); releaseData(); state.runId = '';
-  el('export').className = 'secondary'; el('export').textContent = 'Экспортировать ещё раз';
-  // Explicit download link remains available when the host blocks automatic downloads.
-  try { download.click(); } catch (error) { log('Автоскачивание недоступно · нажмите «Скачать .pix»'); }
+  el('export').className = 'secondary'; el('export').textContent = 'Экспортировать заново';
+}
+function downloadFile() {
+  if (state.busy || !state.url) { return; }
+  var link = el('downloadLink');
+  link.href = state.url; link.download = PortablePix.filename(el('filename').value);
+  try { link.click(); }
+  catch (error) { log('Скачивание не началось · ' + error.message); revealLog(); }
 }
 async function receive(event) {
   var raw = event.data, message = raw && raw.pluginMessage;
@@ -1222,6 +1271,7 @@ async function receive(event) {
   try {
     if (message.type === 'hello') {
       state.connected = true; state.supported = message.supported === true; state.pluginId = message.pluginId;
+      state.version = message.version || '';
       state.channels = message.channels || [];
       state.transport = transports.find(function (transport) { return transport.name === message.via; }) || state.transport;
       if (!state.filenameEdited) { el('filename').value = PortablePix.filename(message.name); }
@@ -1233,17 +1283,31 @@ async function receive(event) {
       return;
     }
     if (message.runId && message.runId !== state.runId) { return; }
-    if (message.type === 'export-start') { state.acked = true; log('Связь с Pixso · ' + state.channels.join(', ')); }
-    if (message.type === 'progress') { status(message.message); }
+    if (message.type === 'export-start') { state.acked = true; log('Версия · ' + state.version + '\nСвязь с Pixso · ' + state.channels.join(', ')); }
+    if (message.type === 'progress') {
+      status(message.message);
+      if (message.stage === 'export') { setProgress(5); }
+      if (message.stage === 'images') {
+        state.completedResources = message.done;
+        setProgress(30 + 55 * message.done / Math.max(1,message.total));
+      }
+    }
     if (message.type === 'analyze-document') {
       status('Проверяются ссылки на изображения внутри .pix…');
+      setProgress(25);
       if (!state.native) { throw new Error('Данные документа не получены'); }
-      var index = await PortablePix.analyzeNative(state.native);
+      var index = await PortablePix.analyzeNative(state.native,state.images,function (done,total) {
+        if (message.runId !== state.runId) { throw new Error('Экспорт остановлен'); }
+        setProgress(25 + 5 * done / total);
+      });
       if (message.runId !== state.runId) { return; }
       state.inventory = index.images;
+      state.pendingResources = index.requiredImages.length;
+      setProgress(30);
       el('summary').textContent = 'Страниц · ' + index.pages + ' · Слоёв · ' + index.nodes + ' · Ресурсов изображений · ' + index.images.length;
-      index.images.forEach(function (image) { log(image.hash + '\n  ' + image.layers.join('\n  ')); });
-      send({type:'resource-list',runId:message.runId,images:index.images});
+      log('Найдено ресурсов · ' + index.images.length + '\nУже встроено и проверено · ' + index.embeddedCount + '\nНужно дочитать · ' + index.requiredImages.length);
+      index.warnings.forEach(function (warning) { log('Повторное чтение ресурса · ' + warning); });
+      send({type:'resource-list',runId:message.runId,images:index.requiredImages});
     }
     if (message.type === 'binary-start') {
       if (!Number.isSafeInteger(message.size) || message.size < 1 || message.size > 0x7fffffff) { throw new Error('Некорректный размер передаваемого ресурса'); }
@@ -1257,6 +1321,9 @@ async function receive(event) {
         throw new Error('Нарушена последовательность передачи данных');
       }
       transfer.data.set(message.bytes, message.offset); transfer.received += message.bytes.length;
+      var fraction = transfer.received / transfer.data.length;
+      if (message.kind === 'document') { setProgress(10 + 15 * fraction); }
+      else { setProgress(30 + 55 * (state.completedResources + fraction) / Math.max(1,state.pendingResources)); }
       send({ type:'chunk-ack', runId:message.runId, key:message.key });
     }
     if (message.type === 'binary-end') {
@@ -1273,7 +1340,7 @@ async function receive(event) {
 }
 el('export').onclick = startExport;
 el('filename').addEventListener('input', function () { state.filenameEdited = true; });
-el('download').onclick = function () { el('download').download = PortablePix.filename(el('filename').value); };
+el('download').onclick = downloadFile;
 el('cancel').onclick = function () { fail(new Error('Экспорт остановлен')); };
 el('logToggle').onclick = function () {
   var hidden = el('log').classList.toggle('hidden');
