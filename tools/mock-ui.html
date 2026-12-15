@@ -1,0 +1,32 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Pixso export test</title>
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#e4e9ef}iframe{width:540px;height:500px;border:0;border-radius:14px;box-shadow:0 12px 48px #13294024}</style>
+<iframe id="f" title="Pixso exporter" sandbox="allow-scripts allow-downloads" src="../release/dist/ui.html"></iframe>
+<script>
+'use strict';
+var query=new URLSearchParams(location.search), fixture, handlers=[];
+var pixso={
+  root:{id:'root',type:'DOCUMENT',name:'Фоны FinAI',children:[{id:'p',type:'PAGE',name:'Фоны',children:[]}]},
+  ui:{onmessage:null,on:function(event,handler){handlers.push(handler);},postMessage:function(message){document.getElementById('f').contentWindow.postMessage({pluginMessage:message},'*');}},
+  showUI:function(){},pluginId:'pixso_portable_export',
+  exportFileAsync:async function(){
+    if(query.has('error'))throw Error('Тестовый сбой экспорта');
+    var response=await fetch('/fixture');fixture=await response.json();
+    return Uint8Array.from(atob(fixture.document),function(c){return c.charCodeAt(0);});
+  },
+  getImageByHash:function(hash){
+    if(query.has('missing'))return null;
+    return {getBytesAsync:async function(){return Uint8Array.from(atob(fixture.images[hash]),function(c){return c.charCodeAt(0);});}};
+  }
+};
+window.addEventListener('message',function(event){
+  if(event.source!==document.getElementById('f').contentWindow)return;
+  var message=event.data&&event.data.pluginMessage;
+  if(!message)return;
+  if(query.has('silent')&&message.type!=='ui-ready')return;
+  if(pixso.ui.onmessage)pixso.ui.onmessage(message);
+  handlers.forEach(function(handler){setTimeout(function(){handler(message);},200);});
+});
+</script>
+<script src="../main.js"></script>
