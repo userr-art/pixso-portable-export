@@ -37,6 +37,9 @@ async function testArchive() {
   const original=await require('./fixture').loadFixture(core);
   const index=await core.analyzeNative(original);
   assert.equal(index.images.length,4);
+  assert.ok(index.images.every(image=>image.hash!=='0'.repeat(40)));
+  assert.equal(index.embeddedCount,4);
+  assert.equal(index.requiredImages.length,0);
   assert.ok(index.images.some(image=>image.layers.join(' ').includes('imageThumbnail')));
   const entries=core.readZip(original);
   assert.equal(entries.length,8);
@@ -48,6 +51,16 @@ async function testArchive() {
   const images=new Map(imageEntries.map(entry=>[entry.name.slice(0,40),new Uint8Array(originals.get(entry.name))]));
   // Reproduce API export without its image resources, then repair it.
   const stripped=core.writeZip(entries.filter(entry=>!imageEntries.includes(entry)));
+  const cache=new Map();
+  const cachedIndex=await core.analyzeNative(original,cache);
+  assert.equal(cache.size,4);
+  assert.equal(cachedIndex.requiredImages.length,0);
+  const strippedIndex=await core.analyzeNative(new Uint8Array(await stripped.arrayBuffer()));
+  assert.equal(strippedIndex.requiredImages.length,4);
+  const damagedEntries=entries.map(entry=>entry===imageEntries[0]?core.stored(entry.name,new Uint8Array([137,80,78,71])):entry);
+  const damagedIndex=await core.analyzeNative(new Uint8Array(await core.writeZip(damagedEntries).arrayBuffer()));
+  assert.equal(damagedIndex.requiredImages.length,1);
+  assert.equal(damagedIndex.warnings.length,1);
   const repaired=await core.assemble(new Uint8Array(await stripped.arrayBuffer()),inventory,images);
   assert.equal(repaired.added,4);assert.equal(repaired.verified,4);
   const repairedEntries=core.readZip(new Uint8Array(await repaired.blob.arrayBuffer()));

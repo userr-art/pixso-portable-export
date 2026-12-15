@@ -5,12 +5,13 @@
 <iframe id="f" title="Pixso exporter" sandbox="allow-scripts allow-downloads" src="../release/dist/ui.html"></iframe>
 <script>
 'use strict';
-var query=new URLSearchParams(location.search), fixture, handlers=[];
+var query=new URLSearchParams(location.search), fixture, handlers=[], exportCalls=0;
 var pixso={
   root:{id:'root',type:'DOCUMENT',name:'Фоны FinAI',children:[{id:'p',type:'PAGE',name:'Фоны',children:[]}]},
   ui:{onmessage:null,on:function(event,handler){handlers.push(handler);},postMessage:function(message){document.getElementById('f').contentWindow.postMessage({pluginMessage:message},'*');}},
   showUI:function(){},pluginId:'pixso_portable_export',
   exportFileAsync:async function(){
+    exportCalls++;
     if(query.has('error'))throw Error('Тестовый сбой экспорта');
     var response=await fetch('/fixture');fixture=await response.json();
     return Uint8Array.from(atob(fixture.document),function(c){return c.charCodeAt(0);});

@@ -24,11 +24,13 @@ async function environment(options={}){
   const native=new Uint8Array(await core.writeZip(entries.filter(entry=>!resources.includes(entry))).arrayBuffer());
   const sent=[], handlers=[];
   let exportCount=0;
+  const imageRequests=[];
   const api={root,pluginId:'pixso_portable_export',ui:{on(){},postMessage(message){
     sent.push(message);
     setTimeout(()=>ui.context.receive({source:ui.parent,data:{pluginMessage:message}}),0);
   }},showUI(){},
     getImageByHash(hash){
+      imageRequests.push(hash);
       if(options.missing===hashes.indexOf(hash))return null;
       return {getBytesAsync:async()=>options.corrupt?new Uint8Array([137,80,78,71]):data.get(hash)};
     },exportFileAsync:async()=>{
@@ -45,28 +47,48 @@ async function environment(options={}){
     handlers.push(message);
   };
   await waitFor(()=>ui.context.state.connected,'hello');
-  return {ui,context,core,sent,handlers,root,
+  return {ui,context,core,sent,handlers,root,imageRequests,
     get exportCount(){return exportCount;}};
 }
 async function run(){
   const good=await environment({duplicates:true});
+  const progressValues=[];
+  const progressElement=good.ui.context.document.getElementById('progressBar');
+  Object.defineProperty(progressElement,'value',{get(){return progressValues.at(-1)||0;},set(value){progressValues.push(value);}});
   good.ui.context.startExport();
+  assert.equal(good.ui.elements.get('download').disabled,true);
   await waitFor(()=>!!good.ui.context.state.url,'download');
   assert.equal(good.handlers.filter(message=>message.type==='resource-list')[0].images.length,4);
   assert.ok(good.handlers.filter(message=>message.type==='resource-list')[0].images.some(image=>image.layers.join(' ').includes('imageThumbnail')));
   const blob=await (await fetch(good.ui.context.state.url)).blob();
   const result=good.core.readZip(new Uint8Array(await blob.arrayBuffer()));
   assert.equal(result.filter(entry=>/^[a-f0-9]{40}\.png$/.test(entry.name)).length,4);
-  await pause(500);assert.equal(good.exportCount,1,'Delayed duplicate must not rerun an export');
+  assert.equal(good.ui.elements.get('download').disabled,false);
+  assert.equal(good.ui.context.state.percent,100);
+  assert.equal(good.ui.elements.get('percentage').textContent,'100%');
+  assert.ok(progressValues.some(value=>value>0&&value<100));
+  assert.ok(progressValues.every((value,index)=>index===0||value>=progressValues[index-1]));
+  assert.ok(good.imageRequests.every(hash=>hash!=='0'.repeat(40)));
+  const resultUrl=good.ui.context.state.url;
+  let downloads=0;
+  const link=good.ui.context.document.getElementById('downloadLink');link.click=()=>{downloads++;};
+  good.ui.context.document.getElementById('filename').value='Повторное скачивание.pix';
+  good.ui.context.downloadFile();good.ui.context.downloadFile();
+  assert.equal(downloads,2);assert.equal(good.ui.context.state.url,resultUrl);
+  assert.equal(link.download,'Повторное скачивание.pix');
+  await pause(500);assert.equal(good.exportCount,1,'Downloads and delayed duplicates must not rerun an export');
   assert.equal(good.root.children[0].children.length,1);
   for(const options of [{missing:0},{corrupt:true},{invalidArchive:true}]){
     const env=await environment(options);env.ui.context.startExport();
     await waitFor(()=>!env.ui.context.state.busy,'error '+JSON.stringify(options));
     assert.equal(env.ui.context.state.url,'',JSON.stringify(options));
+    assert.equal(env.ui.elements.get('download').disabled,true);
+    assert.ok(env.ui.context.state.percent<100);
     assert.ok(env.ui.elements.get('status').className.includes('error'),JSON.stringify(options));
   }
   const fallback=await environment({missing:0,existing:true});fallback.ui.context.startExport();
   await waitFor(()=>!!fallback.ui.context.state.url,'existing resource fallback');
+  assert.equal(fallback.imageRequests.length,0,'Embedded images must not be fetched again');
   const dropped=await environment({dropCommands:true});dropped.ui.context.startExport();
   await waitFor(()=>!dropped.ui.context.state.busy,'dropped command watchdog');
   assert.match(dropped.ui.elements.get('status').textContent,/Команда не дошла/);

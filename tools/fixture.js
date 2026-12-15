@@ -91,6 +91,12 @@ async function createFixture(core) {
     type:'RECTANGLE',name:'Generated image '+(i+1),
     fillPaints:[{type:'IMAGE',image:resource(i*2),imageThumbnail:resource(i*2+1)}]
   });
+  // Pixso uses this value for an absent thumbnail, including on visible images.
+  nodes.push({
+    type:'RECTANGLE',name:'Image with empty thumbnail',
+    fillPaints:[{type:'IMAGE',image:resource(0),
+      imageThumbnail:{hash:Array(20).fill(0),name:'',dataBlob:0}}]
+  });
   const payload = encode(5,{pixsoNodes:nodes});
   const header = Buffer.concat([Buffer.from('pixso-kw'),Buffer.from([0,2,13]),Buffer.from('compress:zstd')]);
   const document = Buffer.concat([header,zlib.zstdCompressSync(payload)]);
